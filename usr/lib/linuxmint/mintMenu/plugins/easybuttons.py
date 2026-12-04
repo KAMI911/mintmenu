@@ -239,11 +239,16 @@ class ApplicationLauncher(easyButton):
 
         self.loadDesktopEntry(desktopItem)
 
+        # Watching every launcher's .desktop file for changes means one
+        # addMonitor() call (an inotify_add_watch syscall) per application,
+        # done synchronously while the menu is being built. With hundreds of
+        # installed apps this adds up and delays the menu becoming usable,
+        # even though nothing needs these watches to be armed immediately -
+        # they only matter for edits that happen *after* startup. So set
+        # them up once the main loop is idle (i.e. after the menu has been
+        # built and shown) instead of inline here.
         self.desktopEntryMonitors = []
-
-        base = os.path.basename(self.desktopFile)
-        for directory in self.appDirs:
-            self.desktopEntryMonitors.append(filemonitor.addMonitor(os.path.join(directory, base) , self.desktopEntryFileChangedCallback))
+        self._desktopEntryMonitorIdleId = GLib.idle_add(self._setupDesktopEntryMonitors)
 
         easyButton.__init__(self, self.appIconName, iconSize)
         self.setupLabels()
@@ -258,6 +263,13 @@ class ApplicationLauncher(easyButton):
         self.connectSelf("focus-in-event", self.onFocusIn)
         self.connectSelf("focus-out-event", self.onFocusOut)
         self.connectSelf("clicked", self.execute)
+
+    def _setupDesktopEntryMonitors(self):
+        self._desktopEntryMonitorIdleId = 0
+        base = os.path.basename(self.desktopFile)
+        for directory in self.appDirs:
+            self.desktopEntryMonitors.append(filemonitor.addMonitor(os.path.join(directory, base) , self.desktopEntryFileChangedCallback))
+        return False
 
     def loadDesktopEntry(self, desktopItem):
         try:
@@ -424,6 +436,9 @@ class ApplicationLauncher(easyButton):
 
     def onDestroy(self, widget):
         easyButton.onDestroy(self, widget)
+        if self._desktopEntryMonitorIdleId:
+            GLib.source_remove(self._desktopEntryMonitorIdleId)
+            self._desktopEntryMonitorIdleId = 0
         if self.startupMonitorId:
             filemonitor.removeMonitor(self.startupMonitorId)
         for id in self.desktopEntryMonitors:
