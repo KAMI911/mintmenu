@@ -624,8 +624,12 @@ class MenuWin(object):
 
     def positionMenu(self):
         # Get our own dimensions & position
-        ourWidth  = self.mainwin.window.get_size()[0]
-        ourHeight = self.mainwin.window.get_size()[1] + self.mainwin.offset
+        # Avoid calling get_size() twice back-to-back for the same value (see
+        # linuxmint/mintmenu#56); measured impact is negligible since GTK
+        # already caches the result within a single positionMenu() call.
+        ourSize   = self.mainwin.window.get_size()
+        ourWidth  = ourSize[0]
+        ourHeight = ourSize[1] + self.mainwin.offset
 
         # Get the dimensions/position of the widgetToAlignWith
         try:
