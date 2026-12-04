@@ -1607,35 +1607,73 @@ class pluginclass(object):
                 for item in self.applicationList:
                     self.applicationsBox.remove(item["button"])
                     sortedApplicationList.append((item["button"].appName, item["button"]))
-                for item in addedApplications:
-                    item["button"] = MenuApplicationLauncher(item["entry"].get_desktop_file_path(),
-                            self.iconSize, item["category"], self.showapplicationcomments,
-                            highlight=(True and menu_has_changed))
-                    if item["button"].appExec:
-                        self.mintMenuWin.setTooltip(item["button"], item["button"].getTooltip())
-                        item["button"].connect("button-press-event", self.menuPopup)
-                        item["button"].connect("focus-in-event", self.scrollItemIntoView)
-                        item["button"].connect("clicked", RecentHelper.applicationButtonClicked)
-                        if self.activeFilter[0] == 0:
-                            item["button"].filterText(self.activeFilter[1])
-                        else:
-                            item["button"].filterCategory(self.activeFilter[1])
-                        item["button"].desktop_file_path = item["entry"].get_desktop_file_path()
-                        sortedApplicationList.append((item["button"].appName.upper(), item["button"]))
-                        self.applicationList.append(item)
-                    else:
-                        item["button"].destroy()
 
-                sortedApplicationList.sort()
-                launcherNames = [] # Keep track of launcher names so we don't add them twice in the list..
-                for item in sortedApplicationList:
-                    launcherName = item[0]
-                    button = item[1]
-                    self.applicationsBox.add(button)
-                    if launcherName in launcherNames:
-                        button.hide()
+                # Building a MenuApplicationLauncher per app (icon lookup, label
+                # creation, drag & drop setup, several signal connections) is
+                # cheap for a single app, but there can be hundreds of them on
+                # a real install. Doing all of them in one synchronous loop
+                # blocks the whole menu - and the rest of the UI - until every
+                # installed app has a button, even though only the first
+                # screenful is visible right away. Build them a batch at a
+                # time on the main loop's idle time instead, so input and
+                # redraws can be processed between batches.
+                self._buildApplicationButtonsChunked(list(addedApplications), menu_has_changed, sortedApplicationList)
+                return
+        except Exception as e:
+            print(e)
+            self.rebuildLock = False
+            return
+
+        self.rebuildLock = False
+
+    # Build a batch of the newly added application buttons, then either
+    # schedule the next batch on the main loop's idle time or, once all of
+    # them exist, hand off to _finishApplicationButtons() to sort, pack and
+    # de-duplicate them exactly like the old single-pass loop did.
+    def _buildApplicationButtonsChunked(self, remainingApplications, menu_has_changed, sortedApplicationList, batchSize=20):
+        batch = remainingApplications[:batchSize]
+        rest = remainingApplications[batchSize:]
+
+        try:
+            for item in batch:
+                item["button"] = MenuApplicationLauncher(item["entry"].get_desktop_file_path(),
+                        self.iconSize, item["category"], self.showapplicationcomments,
+                        highlight=(True and menu_has_changed))
+                if item["button"].appExec:
+                    self.mintMenuWin.setTooltip(item["button"], item["button"].getTooltip())
+                    item["button"].connect("button-press-event", self.menuPopup)
+                    item["button"].connect("focus-in-event", self.scrollItemIntoView)
+                    item["button"].connect("clicked", RecentHelper.applicationButtonClicked)
+                    if self.activeFilter[0] == 0:
+                        item["button"].filterText(self.activeFilter[1])
                     else:
-                        launcherNames.append(launcherName)
+                        item["button"].filterCategory(self.activeFilter[1])
+                    item["button"].desktop_file_path = item["entry"].get_desktop_file_path()
+                    sortedApplicationList.append((item["button"].appName.upper(), item["button"]))
+                    self.applicationList.append(item)
+                else:
+                    item["button"].destroy()
+        except Exception as e:
+            print(e)
+
+        if rest:
+            GLib.idle_add(self._buildApplicationButtonsChunked, rest, menu_has_changed, sortedApplicationList, batchSize)
+        else:
+            self._finishApplicationButtons(sortedApplicationList)
+        return False
+
+    def _finishApplicationButtons(self, sortedApplicationList):
+        try:
+            sortedApplicationList.sort()
+            launcherNames = [] # Keep track of launcher names so we don't add them twice in the list..
+            for item in sortedApplicationList:
+                launcherName = item[0]
+                button = item[1]
+                self.applicationsBox.add(button)
+                if launcherName in launcherNames:
+                    button.hide()
+                else:
+                    launcherNames.append(launcherName)
         except Exception as e:
             print(e)
 
