@@ -300,6 +300,13 @@ class pluginclass(object):
         self.buildingButtonList = False
         self.stopBuildingButtonList = False
 
+        # The full app-button list (buildButtonList()) is only built on
+        # first actual need (switching to the "All Applications" tab,
+        # clicking a category or typing a search) rather than unconditionally
+        # at plugin init, since users who only use Favorites/Places/System
+        # never need it built at all. See appButtonsBuilt().
+        self.appButtonsBuilt = False
+
         self.categoryList = []
         self.applicationList = []
 
@@ -551,6 +558,7 @@ class pluginclass(object):
         if tabNum == 0:
             notebook.set_current_page(0)
         elif tabNum == 1:
+            self.ensureAppButtonsBuilt()
             notebook.set_current_page(1)
 
         self.focusSearchEntry(clear)
@@ -563,7 +571,6 @@ class pluginclass(object):
         self.searchEntry.connect("activate", self.Search)
         self.showAllAppsButton.connect("clicked", lambda widget: self.changeTab(1))
         self.showFavoritesButton.connect("clicked", lambda widget: self.changeTab(0))
-        self.buildButtonList()
 
     def blockOnPopup(self, *args):
         self.mintMenuWin.stopHiding()
@@ -591,6 +598,14 @@ class pluginclass(object):
             return
         self.stopBuildingButtonList = False
         self.updateBoxes(False)
+
+    # Build the app-button list the first time it's actually needed (see
+    # appButtonsBuilt in __init__). Safe to call repeatedly - a no-op after
+    # the first time.
+    def ensureAppButtonsBuilt(self):
+        if not self.appButtonsBuilt:
+            self.appButtonsBuilt = True
+            self.buildButtonList()
 
     def categoryBtnFocus(self, widget, event, category):
         self.scrollItemIntoView(widget)
@@ -742,6 +757,7 @@ class pluginclass(object):
             print(e)
 
     def Filter(self, widget, category = None):
+        self.ensureAppButtonsBuilt()
         self.filterTimer = None
 
         for suggestion in self.suggestions:
@@ -1188,6 +1204,7 @@ class pluginclass(object):
                 self.favoritesAdd(self.favoritesBuildLauncher(uri))
 
     def Search(self, widget):
+        self.ensureAppButtonsBuilt()
         text = self.searchEntry.get_text().strip()
         if text != "":
             for app_button in self.applicationsBox.get_children():
@@ -1459,6 +1476,16 @@ class pluginclass(object):
 
     def menuChanged(self, x, y):
         # print("menuChanged")
+        if not self.appButtonsBuilt:
+            # Nothing has been built yet (the user hasn't visited "All
+            # Applications" or searched in this session) - whenever that
+            # first build does happen, it reads the then-current state of
+            # the menu anyway, so there's nothing to do here yet. This is
+            # what lets a session that never visits those avoid ever paying
+            # for the app-button list, including the GMenu-cache "changed"
+            # signal that otherwise fires once on an app's first menu load.
+            return
+
         # wait 1s, to avoid building the menu multiple times concurrently
         if self.menuChangedTimer:
             GLib.source_remove(self.menuChangedTimer)
@@ -1471,6 +1498,11 @@ class pluginclass(object):
         # FIXME: This is really bad!
         if self.rebuildLock:
             return
+
+        # A menu-change (app installed/removed) can trigger this directly,
+        # bypassing ensureAppButtonsBuilt() - make sure we don't then also
+        # redundantly rebuild on the next tab switch/search.
+        self.appButtonsBuilt = True
 
         self.rebuildLock = True
         self.menuChangedTimer = None
